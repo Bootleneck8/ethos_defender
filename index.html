@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<title>EthOS Defender — Drop Token Edition</title>
+<style>
+  :root{
+    --bg:#04050a; --accent1:#7c5cff; --accent2:#00d1ff; --text:#e6eef8; --glass: rgba(255,255,255,0.04);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial;background:var(--bg);color:var(--text);-webkit-tap-highlight-color:transparent}
+  canvas{display:block;width:100%;height:100vh;touch-action:none;background:#000}
+
+  /* HUD */
+  .hud{position:fixed;left:10px;right:10px;top:10px;display:flex;align-items:center;justify-content:space-between;z-index:60;pointer-events:none}
+  .hud .left{display:flex;align-items:center;gap:10px;pointer-events:auto}
+  #logo{width:44px;height:44px;border-radius:8px;object-fit:contain}
+  #score{background:var(--glass);padding:6px 10px;border-radius:10px;font-weight:700;pointer-events:auto}
+  #lives{display:flex;gap:6px;align-items:center;pointer-events:auto}
+  .life{width:12px;height:12px;border-radius:50%;background:var(--accent2);box-shadow:0 0 6px rgba(0,209,255,0.6)}
+
+  /* overlays */
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg, rgba(0,0,0,0.35), rgba(0,0,0,0.6));z-index:80}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:14px;padding:16px;width:min(720px,92%);text-align:center;box-shadow:0 14px 50px rgba(2,6,23,0.6)}
+  .title{font-size:22px;margin:0 0 6px}
+  .desc{margin:0 0 12px;color:rgba(230,238,248,0.85)}
+  .btn{background:linear-gradient(90deg,var(--accent1),var(--accent2));border:none;padding:10px 12px;border-radius:10px;font-weight:700;color:#001;cursor:pointer}
+  .btn.muted{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--text)}
+  .row{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap}
+  .muted{opacity:0.8;font-size:13px}
+  .hidden{display:none}
+
+  /* controls bottom */
+  .controls{position:fixed;bottom:14px;left:0;right:0;display:flex;justify-content:center;gap:16px;z-index:70;pointer-events:none}
+  .pad{width:72px;height:72px;border-radius:18px;background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(2,6,23,0.6);pointer-events:auto;font-size:28px;color:var(--text);user-select:none}
+  .fire{width:84px;height:84px;border-radius:28px;background:linear-gradient(90deg,var(--accent2),var(--accent1));font-weight:800;color:#001}
+  input#playerName{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--text);width:50%}
+  .leaderboard{margin-top:8px;text-align:left;font-size:14px}
+  .leaderboard ol{padding-left:18px}
+  @media (max-width:420px){
+    .pad{width:60px;height:60px;font-size:22px}
+    .fire{width:70px;height:70px}
+    input#playerName{width:60%}
+  }
+</style>
+</head>
+<body>
+
+<!-- HUD -->
+<div class="hud">
+  <div class="left">
+    <img id="logo" src="ethos_logo.png" alt="EthOS logo" onerror="this.style.display='none'">
+    <div class="muted" style="font-weight:700">EthOS Defender</div>
+  </div>
+
+  <div style="display:flex;gap:12px;align-items:center">
+    <div id="score">Score: 0</div>
+    <div id="lives"></div>
+  </div>
+</div>
+
+<!-- Canvas -->
+<canvas id="gameCanvas"></canvas>
+
+<!-- Start overlay -->
+<div id="startOverlay" class="overlay">
+  <div class="card">
+    <h2 class="title">EthOS Defender</h2>
+    <p class="desc">Tembak musuh, ambil koin EthOS mereka, dan share skormu ke <strong>@ethereum_os</strong>. Kontrol: tombol bawah atau swipe.</p>
+    <div class="row">
+      <button id="startBtn" class="btn">Start</button>
+      <button id="howBtn" class="btn muted">How to Play</button>
+    </div>
+    <p class="muted">Tip: jika main di HP, tekan FIRE atau tahan untuk nembak terus.</p>
+  </div>
+</div>
+
+<!-- Game over / Leaderboard overlay -->
+<div id="gameOverOverlay" class="overlay hidden">
+  <div class="card">
+    <h3 class="title" id="gameOverTitle">Game Over</h3>
+    <p class="desc" id="gameOverMsg">Score: 0</p>
+
+    <div id="leaderboard" class="leaderboard"></div>
+
+    <div class="row">
+      <input id="playerName" placeholder="Your name (optional)">
+      <button id="saveScore" class="btn">Save</button>
+    </div>
+
+    <div class="row">
+      <button id="shareBtn" class="btn">Share on X</button>
+      <button id="copyBtn" class="btn muted">Copy Link</button>
+      <button id="retryBtn" class="btn">Retry</button>
+    </div>
+  </div>
+</div>
+
+<!-- Touch controls -->
+<div class="controls">
+  <div id="leftPad" class="pad">◀</div>
+  <div id="firePad" class="pad fire">●</div>
+  <div id="rightPad" class="pad">▶</div>
+</div>
+
+<script>
+/*
+ EthOS Defender — single HTML file
+ - Put your images in same folder or change the paths below.
+ - When enemy dies, it will drop a token image (ethos_logo.png) which player can collect.
+ - No red trail behind enemies (we removed shadow/blur).
+*/
+
+/* ===========================
+   ASSET PATHS - change if needed
+   =========================== */
+const ASSETS = {
+  player: 'ship.png',       // your ship image
+  token:  'ethos_logo.png', // EthOS logo as token
+  enemy:  'enemy.png',      // optional enemy sprite
+  bg:     ''                // optional bg image
+};
+/* =========================== */
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0;
+function resize(){ W = window.innerWidth; H = window.innerHeight; canvas.width = W; canvas.height = H; }
+window.addEventListener('resize', resize);
+resize();
+
+/* DOM */
+const startOverlay = document.getElementById('startOverlay');
+const startBtn = document.getElementById('startBtn');
+const howBtn = document.getElementById('howBtn');
+const gameOverOverlay = document.getElementById('gameOverOverlay');
+const gameOverTitle = document.getElementById('gameOverTitle');
+const gameOverMsg = document.getElementById('gameOverMsg');
+const leaderboardDiv = document.getElementById('leaderboard');
+const playerNameInput = document.getElementById('playerName');
+const saveScoreBtn = document.getElementById('saveScore');
+const shareBtn = document.getElementById('shareBtn');
+const copyBtn = document.getElementById('copyBtn');
+const retryBtn = document.getElementById('retryBtn');
+const scoreEl = document.getElementById('score');
+const livesEl = document.getElementById('lives');
+
+const leftPad = document.getElementById('leftPad');
+const rightPad = document.getElementById('rightPad');
+const firePad = document.getElementById('firePad');
+
+/* Images (with error handling) */
+const imgPlayer = new Image(); imgPlayer.src = ASSETS.player;
+const imgToken = new Image(); imgToken.src = ASSETS.token; imgToken.onerror = () => console.log('Error loading token image:', ASSETS.token);
+const imgEnemy = new Image(); imgEnemy.src = ASSETS.enemy;
+const imgBg = new Image(); imgBg.src = ASSETS.bg;
+
+/* Game constants */
+const PLAYER_BASE = Math.min(92, Math.floor(window.innerWidth * 0.11));
+const LB_KEY = 'ethos_defender_lb_v1';
+
+/* audio context */
+let audioCtx = null;
+function ensureAudioCtx(){ if(!audioCtx && (window.AudioContext || window.webkitAudioContext)){ audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } }
+
+/* State */
+let lastTS = 0;
+let running = false;
+let paused = false;
+let score = 0;
+let lives = 3;
+
+const player = { x:0, y:0, w:PLAYER_BASE, h:PLAYER_BASE, speed:420, bullets:[], canShoot:true, shootCD:150 };
+let enemies = [];
+let tokens = [];
+let particles = [];
+let enemyTimer = 0;
+
+const input = { left:false, right:false, fire:false };
+
+/* Utils */
+function rand(min,max){ return Math.random()*(max-min)+min; }
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+function rectColl(a,b){ return !(a.x+a.w < b.x || a.x > b.x+b.w || a.y+a.h < b.y || a.y > b.y+b.h); }
+
+/* HUD */
+function updateHUD(){ scoreEl.textContent = 'Score: ' + score; livesEl.innerHTML = ''; for(let i=0;i<lives;i++){ const d = document.createElement('div'); d.className = 'life'; livesEl.appendChild(d); } }
+
+/* Spawn */
+function spawnEnemy(){ const size = rand(36,56); enemies.push({ x: rand(20, W-size-20), y:-size, w:size, h:size, spd: rand(60,160), hp: 1 + Math.floor(Math.random()*2) }); }
+function spawnToken(x,y){ tokens.push({ x:x - 18, y:y - 18, w:36, h:36, vy: rand(30,70), spawn: Date.now(), ttl:7000 }); }
+
+/* Particles */
+function makeExplosion(x,y,color='rgba(255,160,80,0.95)'){ for(let i=0;i<14;i++){ particles.push({ x:x, y:y, vx:(Math.random()-0.5)*240, vy:(Math.random()-0.5)*240, r:2+Math.random()*3, ttl:500+Math.random()*600, color }); } }
+
+/* Shooting */
+function tryShoot(){
+  if(!running || paused) return;
+  if(!player.canShoot) return;
+  player.canShoot = false;
+  player.bullets.push({ x: player.x + player.w/2 - 4, y: player.y - 12, w:8, h:12, vy:560 });
+  if(audioCtx){
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type='sine'; o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.06);
+  }
+  setTimeout(() => player.canShoot = true, player.shootCD);
+  if(input.fire) setTimeout(() => { if(input.fire) tryShoot(); }, player.shootCD + 20);
+}
+
+/* Update logic */
+function update(dt){
+  const s = dt/1000;
+  if(input.left) player.x -= player.speed * s;
+  if(input.right) player.x += player.speed * s;
+  player.x = clamp(player.x, 12, W - player.w - 12);
+
+  // bullets movement
+  player.bullets.forEach(b => b.y -= b.vy * s);
+  player.bullets = player.bullets.filter(b => b.y + b.h > -10);
+
+  // bullets vs enemies
+  for(let bi = player.bullets.length-1; bi >= 0; bi--){
+    const b = player.bullets[bi];
+    for(let ei = enemies.length-1; ei >= 0; ei--){
+      if(rectColl(b, enemies[ei])){
+        enemies[ei].hp -= 1;
+        player.bullets.splice(bi,1);
+        makeExplosion(enemies[ei].x + enemies[ei].w/2, enemies[ei].y + enemies[ei].h/2);
+        if(enemies[ei].hp <= 0){
+          const ex = enemies[ei].x + enemies[ei].w/2;
+          const ey = enemies[ei].y + enemies[ei].h/2;
+          spawnToken(ex, ey);
+          score += 10;
+          enemies.splice(ei,1);
+        }
+        break;
+      }
+    }
+  }
+
+  // enemies
+  for(let i=enemies.length-1;i>=0;i--){
+    const e = enemies[i];
+    e.y += e.spd * s;
+    if(e.y > H + 80){ enemies.splice(i,1); continue; }
+    if(rectColl(e, player)){
+      enemies.splice(i,1);
+      lives -= 1;
+      makeExplosion(player.x + player.w/2, player.y + player.h/2, 'rgba(255,60,60,0.95)');
+      if(lives <= 0) gameOver();
+    }
+  }
+
+  // tokens
+  for(let i=tokens.length-1;i>=0;i--){
+    const t = tokens[i];
+    t.y += t.vy * s;
+    if(Date.now() - t.spawn > t.ttl){ tokens.splice(i,1); continue; }
+    if(rectColl(t, player)){
+      score += 50;
+      tokens.splice(i,1);
+      makeExplosion(player.x + player.w/2, player.y + player.h/2, 'rgba(0,209,255,0.95)');
+    }
+  }
+
+  // particles
+  for(let i=particles.length-1;i>=0;i--){
+    const p = particles[i];
+    p.x += p.vx * s; p.y += p.vy * s; p.vy += 220 * s; p.ttl -= dt;
+    if(p.ttl <= 0) particles.splice(i,1);
+  }
+
+  // spawn rate
+  enemyTimer += dt;
+  const interval = Math.max(320, 900 - Math.min(700, Math.floor(score / 6)));
+  if(enemyTimer > interval){ spawnEnemy(); enemyTimer = 0; }
+
+  updateHUD();
+}
+
+/* Render */
+function render(){
+  // background
+  if(imgBg.complete && imgBg.naturalWidth !== 0){
+    const ar = imgBg.width / imgBg.height;
+    let dw = W, dh = W / ar;
+    if(dh < H){ dh = H; dw = H * ar; }
+    ctx.drawImage(imgBg, (W-dw)/2, (H-dh)/2, dw, dh);
+  } else {
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'rgba(2,6,23,0.0)'); g.addColorStop(1,'rgba(0,0,0,0.25)');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    const starCount = Math.floor((W*H)/90000);
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    for(let i=0;i<starCount;i++){
+      const sx = (i * 99991) % W;
+      const sy = (i * 53969) % H;
+      ctx.fillRect(sx, sy, 1, 1);
+    }
+  }
+
+  // tokens
+  tokens.forEach(t => {
+    // Glow effect (optional)
+    ctx.beginPath(); ctx.arc(t.x + t.w/2, t.y + t.h/2, t.w/2 + 6, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,209,255,0.06)'; ctx.fill();
+    if(imgToken.complete && imgToken.naturalWidth !== 0){
+      ctx.drawImage(imgToken, t.x, t.y, t.w, t.h);
+      console.log('Token image loaded and rendered at', t.x, t.y); // Debug log
+    } else {
+      console.log('Token image failed to load, using fallback'); // Debug log
+      ctx.save(); ctx.translate(t.x + t.w/2, t.y + t.h/2);
+      ctx.fillStyle = '#00d1ff';
+      ctx.beginPath(); ctx.moveTo(0, -t.w/2); ctx.lineTo(t.w/2, t.h/2); ctx.lineTo(-t.w/2, t.h/2); ctx.closePath();
+      ctx.fill(); ctx.restore();
+    }
+  });
+
+  // player
+  if(imgPlayer.complete && imgPlayer.naturalWidth !== 0){
+    const asp = imgPlayer.width / imgPlayer.height;
+    let dw = player.w, dh = player.h;
+    if(asp > 1){ dh = player.w / asp; } else { dw = player.h * asp; }
+    ctx.drawImage(imgPlayer, player.x + (player.w - dw)/2, player.y + (player.h - dh)/2, dw, dh);
+  } else {
+    ctx.save(); ctx.translate(player.x + player.w/2, player.y + player.h/2);
+    ctx.fillStyle = '#7c5cff'; ctx.beginPath(); ctx.moveTo(-18,18); ctx.lineTo(0,-22); ctx.lineTo(18,18); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+
+  // bullets
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  player.bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+  // enemies (NO trail or rotation)
+  enemies.forEach(e => {
+    if(imgEnemy.complete && imgEnemy.naturalWidth !== 0){
+      ctx.drawImage(imgEnemy, e.x, e.y, e.w, e.h);
+    } else {
+      ctx.fillStyle = 'rgba(200,60,110,0.95)'; ctx.fillRect(e.x, e.y, e.w, e.h);
+    }
+  });
+
+  // particles
+  particles.forEach(p=>{ ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); });
+}
+
+/* Round rect helper */
+function roundRect(ctx,x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+
+/* Main loop */
+function loop(ts){
+  if(!lastTS) lastTS = ts;
+  const dt = ts - lastTS; lastTS = ts;
+  if(running && !paused) update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* Lifecycle */
+function startGame(){
+  ensureAudioCtx();
+  score = 0; lives = 3; enemies = []; tokens = []; particles = []; player.bullets = []; enemyTimer = 0;
+  player.w = Math.min(92, Math.floor(W * 0.11)); player.h = player.w;
+  player.x = W/2 - player.w/2; player.y = H - player.h - 88;
+  running = true; paused = false;
+  startOverlay.classList.add('hidden'); gameOverOverlay.classList.add('hidden'); updateHUD();
+}
+
+/* Bind start with click + touchstart */
+function bindStart(el, fn){
+  el.addEventListener('click', fn);
+  el.addEventListener('touchstart', function onTouch(e){ e.preventDefault(); fn(); }, {passive:false});
+}
+bindStart(startBtn, ()=>{ if(!running) startGame(); });
+bindStart(retryBtn, ()=>{ if(!running) startGame(); });
+
+howBtn.addEventListener('click', () => alert('Move with left/right pads or Arrow keys. Tap FIRE to shoot. Collect EthOS tokens for +50 points.'));
+howBtn.addEventListener('touchstart', (e)=>{ e.preventDefault(); alert('Move with left/right pads or Arrow keys. Tap FIRE to shoot. Collect EthOS tokens for +50 points.'); }, {passive:false});
+
+/* Pads input */
+function bindPad(el,onDown,onUp){
+  el.addEventListener('touchstart', function(e){ e.preventDefault(); onDown(); }, {passive:false});
+  el.addEventListener('touchend', function(e){ e.preventDefault(); onUp(); }, {passive:false});
+  el.addEventListener('mousedown', onDown);
+  el.addEventListener('mouseup', onUp);
+  el.addEventListener('mouseleave', onUp);
+}
+bindPad(leftPad, () => input.left = true, () => input.left = false);
+bindPad(rightPad, () => input.right = true, () => input.right = false);
+bindPad(firePad, () => { input.fire = true; tryShoot(); }, () => input.fire = false);
+
+/* keyboard fallback */
+window.addEventListener('keydown', (e)=>{ if(e.key === 'ArrowLeft') input.left = true; if(e.key === 'ArrowRight') input.right = true; if(e.key === ' ') { input.fire = true; tryShoot(); }});
+window.addEventListener('keyup', (e)=>{ if(e.key === 'ArrowLeft') input.left = false; if(e.key === 'ArrowRight') input.right = false; if(e.key === ' ') input.fire = false; });
+
+/* Swipe control */
+let lastTouchX = null;
+window.addEventListener('touchstart', (e)=>{ if(e.touches.length === 1){ lastTouchX = e.touches[0].clientX; } }, {passive:false});
+window.addEventListener('touchmove', (e)=>{ if(e.touches.length === 1 && lastTouchX !== null){ const dx = e.touches[0].clientX - lastTouchX; player.x += dx * 0.5; lastTouchX = e.touches[0].clientX; } }, {passive:false});
+window.addEventListener('touchend', ()=>{ lastTouchX = null; }, {passive:false});
+
+/* Leaderboard */
+function loadLB(){ try{ return JSON.parse(localStorage.getItem(LB_KEY) || '[]'); }catch(e){ return []; } }
+function saveLB(list){ localStorage.setItem(LB_KEY, JSON.stringify(list)); }
+function submitScore(name, sc){
+  const list = loadLB();
+  list.push({ name: (name||'Anon').slice(0,18), score: sc, ts: Date.now() });
+  list.sort((a,b) => b.score - a.score);
+  const top = list.slice(0,5);
+  saveLB(top);
+  return top;
+}
+function renderLeaderboard(list){
+  leaderboardDiv.innerHTML = '';
+  const ol = document.createElement('ol');
+  if(list.length === 0) ol.innerHTML = '<li class="muted">No scores yet</li>';
+  else list.forEach(it=>{ const li = document.createElement('li'); li.textContent = `${it.name} — ${it.score}`; ol.appendChild(li); });
+  leaderboardDiv.appendChild(ol);
+}
+
+/* Game over */
+function gameOver(){
+  running = false;
+  gameOverTitle.textContent = 'Game Over';
+  gameOverMsg.textContent = 'Score: ' + score;
+  gameOverOverlay.classList.remove('hidden');
+  renderLeaderboard(loadLB());
+}
+
+/* Save score */
+saveScoreBtn.addEventListener('click', () => {
+  const name = playerNameInput.value || 'Anon';
+  const top = submitScore(name, score);
+  renderLeaderboard(top);
+  gameOverMsg.textContent = 'Saved!';
+});
+
+/* Share / Copy */
+shareBtn.addEventListener('click', () => {
+  const text = encodeURIComponent(`I scored ${score} on EthOS Defender — @ethereum_os, check this out!`);
+  const url = encodeURIComponent(window.location.href);
+  const shareUrl = `https://x.com/intent/tweet?text=${text}&url=${url}&via=ethereum_os`;
+  window.open(shareUrl, '_blank');
+});
+copyBtn.addEventListener('click', () => {
+  navigator.clipboard.writeText(window.location.href).then(() => gameOverMsg.textContent = 'Link copied!').catch(() => gameOverMsg.textContent = 'Copy failed');
+});
+
+/* Prevent multi-touch */
+document.addEventListener('touchstart', function(e){ if(e.touches.length > 1) e.preventDefault(); }, {passive:false});
+let lastTap = 0;
+document.addEventListener('touchend', function(e){ const now = Date.now(); if(now - lastTap <= 300) e.preventDefault(); lastTap = now; }, {passive:false});
+</script>
+</body>
+</html>
